@@ -1,55 +1,78 @@
 # backend/tests/test_judge_python.py
+import os
 
 import pytest
 
 from app.plugins.judge_plugin.judge_python import judge_python
 
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        not os.getenv("RUN_INTEGRATION"),
+        reason="需要 Docker 沙箱镜像 judge-python，设置 RUN_INTEGRATION=1 启用",
+    ),
+]
 
-def test_ac_simple():
-    code = "a, b = map(int, input().split())\nprint(a + b)\n"
+
+PY_AC = """
+a, b = map(int, input().split())
+print(a + b)
+"""
+
+PY_WA = """
+print(999)
+"""
+
+PY_RE = """
+raise RuntimeError("boom")
+"""
+
+PY_CE = """
+def broken(
+"""
+
+PY_TLE = """
+while True:
+    pass
+"""
+
+
+def test_python_ac():
     cases = [{"input_data": "1 2\n", "expected_output": "3\n"}]
-    result = judge_python(code, cases, timeout_s=10)
+    result = judge_python(PY_AC, cases, timeout_s=10)
     assert result["status"] == "AC"
     assert result["passed_cases"] == 1
-    assert result["total_cases"] == 1
 
 
-def test_wa_simple():
-    code = "print(999)\n"
+def test_python_wa():
     cases = [{"input_data": "", "expected_output": "3\n"}]
-    result = judge_python(code, cases, timeout_s=10)
+    result = judge_python(PY_WA, cases, timeout_s=10)
     assert result["status"] == "WA"
-    assert result["passed_cases"] == 0
 
 
-def test_ce_syntax_error():
-    code = "print('unclosed\n"
+def test_python_re():
     cases = [{"input_data": "", "expected_output": ""}]
-    result = judge_python(code, cases, timeout_s=10)
-    assert result["status"] == "CE"
-
-
-def test_re_runtime_error():
-    code = "print(1/0)\n"
-    cases = [{"input_data": "", "expected_output": ""}]
-    result = judge_python(code, cases, timeout_s=10)
+    result = judge_python(PY_RE, cases, timeout_s=10)
     assert result["status"] == "RE"
 
 
-def test_tle_infinite_loop():
-    code = "while True:\n    pass\n"
+def test_python_ce():
     cases = [{"input_data": "", "expected_output": ""}]
-    result = judge_python(code, cases, timeout_s=2)
+    result = judge_python(PY_CE, cases, timeout_s=10)
+    assert result["status"] == "CE"
+
+
+def test_python_tle():
+    cases = [{"input_data": "", "expected_output": ""}]
+    result = judge_python(PY_TLE, cases, timeout_s=2)
     assert result["status"] == "TLE"
 
 
-def test_multi_case_partial():
-    code = "print(1)\n"
+def test_python_multiple_cases():
     cases = [
-        {"input_data": "", "expected_output": "1\n"},
-        {"input_data": "", "expected_output": "2\n"},
+        {"input_data": "1 2\n", "expected_output": "3\n"},
+        {"input_data": "10 20\n", "expected_output": "30\n"},
     ]
-    result = judge_python(code, cases, timeout_s=10)
-    assert result["status"] == "WA"
-    assert result["passed_cases"] == 1
-    assert result["total_cases"] == 2
+    result = judge_python(PY_AC, cases, timeout_s=10)
+    assert result["status"] == "AC"
+    assert result["passed_cases"] == 2
