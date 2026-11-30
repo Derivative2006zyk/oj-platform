@@ -3,6 +3,7 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_register_success(client):
+    """首个注册用户默认获得 admin 角色（Day 42 引入）。"""
     res = await client.post(
         "/api/auth/register",
         json={
@@ -16,10 +17,34 @@ async def test_register_success(client):
     data = res.json()
     assert data["username"] == "alice"
     assert data["email"] == "alice@example.com"
-    assert data["role"] == "user"
+    assert data["role"] == "admin"
     assert "id" in data
     assert "hashed_password" not in data
     assert "password" not in data
+
+
+@pytest.mark.asyncio
+async def test_register_second_user_is_regular(client):
+    """第二个注册用户是普通 user。"""
+    await client.post(
+        "/api/auth/register",
+        json={
+            "username": "alice",
+            "email": "alice@example.com",
+            "password": "secret123",
+        },
+    )
+
+    res = await client.post(
+        "/api/auth/register",
+        json={
+            "username": "bob",
+            "email": "bob@example.com",
+            "password": "secret123",
+        },
+    )
+    assert res.status_code == 201
+    assert res.json()["role"] == "user"
 
 
 @pytest.mark.asyncio

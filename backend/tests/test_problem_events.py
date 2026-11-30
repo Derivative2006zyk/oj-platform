@@ -51,7 +51,10 @@ async def test_create_problem_publishes_event(setup_database):
 
 @pytest.mark.asyncio
 async def test_update_problem_publishes_event(setup_database):
-    """更新题目后应发布 problem.updated 事件。"""
+    """更新题目后应发布 problem.updated 事件。
+
+    Day 57 引入乐观锁后，PUT 必须携带 version，否则返回 422。
+    """
     bus = get_event_bus()
     await bus.connect()
 
@@ -80,13 +83,13 @@ async def test_update_problem_publishes_event(setup_database):
         assert res.status_code == 201
         problem_id = res.json()["id"]
 
-        # 再更新
+        # 再更新（versions 从 1 开始）
         res = await c.put(
             f"/api/admin/problems/{problem_id}",
             headers={"X-Admin-Key": "admin-key-change-me"},
-            json={"title": "已更新题"},
+            json={"title": "已更新题", "version": 1},
         )
-        assert res.status_code == 200
+        assert res.status_code == 200, f"更新失败：{res.status_code} {res.text}"
 
     for _ in range(50):
         if received:
