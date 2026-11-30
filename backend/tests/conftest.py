@@ -86,3 +86,31 @@ async def client():
 
     await bus.disconnect()
     bus.clear_handlers()
+
+
+@pytest.fixture
+async def db_session():
+    """提供独立的 AsyncSession，用例结束后回滚。
+
+    用于直接调用 service 层、绕过 HTTP 的单元测试。
+    """
+    async with async_session() as session:
+        yield session
+        await session.rollback()
+
+
+@pytest.fixture
+async def event_bus():
+    """连接事件总线，用于直接调用 service 层的测试。
+
+    service.create_problem / update_problem 都会 publish 事件，
+    没有它会在 get_event_bus().redis 处抛 RuntimeError。
+    """
+    bus = get_event_bus()
+    await bus.connect()
+    await bus.start_listening()
+
+    yield bus
+
+    await bus.disconnect()
+    bus.clear_handlers()

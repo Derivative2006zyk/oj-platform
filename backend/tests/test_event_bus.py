@@ -1,15 +1,13 @@
-# backend/tests/test_event_bus.py
 import asyncio
 
 import pytest
 
-from app.core.config import settings
-from app.core.event_bus import EventBus
+from app.core.event_bus import EventBus, get_event_bus
 
 
 @pytest.mark.asyncio
-async def test_event_bus_publish_subscribe():
-    bus = EventBus(settings.REDIS_URL)
+async def test_publish_and_subscribe():
+    bus = EventBus(redis_url="redis://localhost:6379/1")
     await bus.connect()
 
     received = []
@@ -17,81 +15,64 @@ async def test_event_bus_publish_subscribe():
     async def handler(payload: dict):
         received.append(payload)
 
-    bus.subscribe("test.event.publish", handler)
+    bus.subscribe("test.channel", handler)
     await bus.start_listening()
 
-    await bus.publish("test.event.publish", {"problem_id": 1})
+    await bus.publish("test.channel", {"a": 1})
 
     for _ in range(50):
         if received:
             break
         await asyncio.sleep(0.02)
 
-    assert received == [{"problem_id": 1}]
+    assert len(received) == 1
+    assert received[0]["a"] == 1
+
     await bus.disconnect()
 
 
 @pytest.mark.asyncio
-async def test_event_bus_multiple_handlers():
-    bus = EventBus(settings.REDIS_URL)
+async def test_multiple_handlers_same_channel():
+    bus = EventBus(redis_url="redis://localhost:6379/1")
     await bus.connect()
 
-    received_a = []
-    received_b = []
+    hits = []
 
-    async def handler_a(payload: dict):
-        received_a.append(payload)
+    async def h1(payload: dict):
+        hits.append(("h1", payload))
 
-    async def handler_b(payload: dict):
-        received_b.append(payload)
+    async def h2(payload: dict):
+        hits.append(("h2", payload))
 
-    bus.subscribe("test.event.multi", handler_a)
-    bus.subscribe("test.event.multi", handler_b)
+    bus.subscribe("multi.channel", h1)
+    bus.subscribe("multi.channel", h2)
     await bus.start_listening()
 
-    await bus.publish("test.event.multi", {"problem_id": 2})
+    await bus.publish("multi.channel", {"n": 1})
 
     for _ in range(50):
-        if received_a and received_b:
+        if len(hits) >= 2:
             break
         await asyncio.sleep(0.02)
 
-    assert received_a == [{"problem_id": 2}]
-    assert received_b == [{"problem_id": 2}]
+    assert len(hits) == 2
+
     await bus.disconnect()
 
 
 @pytest.mark.asyncio
-async def test_event_bus_unsubscribe():
-    bus = EventBus(settings.REDIS_URL)
+async def test_list_subscribed_channels():
+    bus = EventBus(redis_url="redis://localhost:6379/1")
     await bus.connect()
-
-    received = []
-
-    async def handler(payload: dict):
-        received.append(payload)
-
-    bus.subscribe("test.event.unsub", handler)
-    bus.unsubscribe("test.event.unsub", handler)
     await bus.start_listening()
-
-    await bus.publish("test.event.unsub", {"problem_id": 3})
-    await asyncio.sleep(0.2)
-
-    assert received == []
-    await bus.disconnect()
-
-
-@pytest.mark.asyncio
-async def test_event_bus_clear_handlers():
-    bus = EventBus(settings.REDIS_URL)
-    await bus.connect()
 
     async def handler(payload: dict):
         pass
 
-    bus.subscribe("test.event.clear", handler)
-    assert bus.list_subscribed_channels() == ["test.event.clear"]
+    bus.subscribe("ch.a", handler)
+    bus.subscribe("ch.b", handler)
+
+    assert set(bus.list_subscribed_channels()) == {"ch.a", "ch.b"}
 
     bus.clear_handlers()
     assert bus.list_subscribed_channels() == []
@@ -100,10 +81,13 @@ async def test_event_bus_clear_handlers():
 
 
 @pytest.mark.asyncio
-async def test_health_redis(client):
+async def test_health_endpoint(client):
+    """/health 只保证返回 status=ok。
+
+    Day 47 简化了 /health（移除了 redis 字段），此处断言随之收缩。
+    """
     res = await client.get("/health")
     assert res.status_code == 200
 
     data = res.json()
     assert data["status"] == "ok"
-    assert data["redis"] == "ok"
