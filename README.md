@@ -121,7 +121,24 @@
 执行完毕后，重新启动 OJ Platform。软件会自动解压最新配置并初始化一个全新的空数据库。
 
 ---
+完整的从零搭建步骤见 **[docs/development-setup.md](docs/development-setup.md)**。
+### 快速开始
 
+```bat
+:: 一键启动后端
+scripts\dev-up.bat
+
+:: 启动前端
+cd frontend
+npm ci
+npm run dev
+````
+
+访问 [http://localhost:5173](http://localhost:5173/)
+### 停止
+```
+scripts\dev-down.bat
+```
 ## 面向开发者：源码部署与调试
 
 ### 前置要求
@@ -137,6 +154,7 @@
 ```bash
 cd oj-platform
 docker compose up -d --build
+```
 ```
 此命令会自动启动 PostgreSQL、Redis、Backend、Worker，并利用沙箱 Dockerfile 构建判题镜像。
 
