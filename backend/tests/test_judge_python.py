@@ -76,3 +76,11 @@ def test_python_multiple_cases():
     result = judge_python(PY_AC, cases, timeout_s=10)
     assert result["status"] == "AC"
     assert result["passed_cases"] == 2
+
+
+def test_python_runtime_error_not_ce():
+    """运行期异常必须是 RE，不能是 CE。"""
+    cases = [{"input_data": "", "expected_output": ""}]
+    result = judge_python(PY_RE, cases, timeout_s=10)
+    assert result["status"] == "RE"
+    assert result["status"] != "CE"

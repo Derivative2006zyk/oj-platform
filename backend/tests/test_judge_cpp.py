@@ -71,14 +71,15 @@ def test_cpp_wa():
     assert result["status"] == "WA"
 
 
-@pytest.mark.xfail(
-    reason="KI-001：run_cpp_in_sandbox 编译失败时返回 RE 而非 CE，待修复沙箱",
-    strict=False,
-)
 def test_cpp_ce():
+    """KI-001 回归测试：编译失败必须返回 CE，且带编译器输出。"""
     cases = [{"input_data": "", "expected_output": ""}]
     result = judge_cpp(CPP_CE, cases, timeout_s=10)
-    assert result["status"] == "CE"
+
+    assert result["status"] == "CE", f"期望 CE，实际 {result['status']}"
+    assert result["passed_cases"] == 0
+    assert result["error_message"], "CE 必须携带编译器输出"
+    assert "error" in result["error_message"].lower()
 
 
 def test_cpp_re_segv():
@@ -91,3 +92,12 @@ def test_cpp_tle():
     cases = [{"input_data": "", "expected_output": ""}]
     result = judge_cpp(CPP_TLE, cases, timeout_s=3)
     assert result["status"] == "TLE"
+
+
+def test_cpp_runtime_error_not_ce():
+    """KI-001 反向回归：运行期崩溃必须是 RE，不能被误判为 CE。"""
+    cases = [{"input_data": "", "expected_output": ""}]
+    result = judge_cpp(CPP_RE_SEGV, cases, timeout_s=10)
+
+    assert result["status"] == "RE", "运行期崩溃必须是 RE，不能是 CE"
+    assert result["error_message"] is None or "Runtime Error" in result["error_message"]
