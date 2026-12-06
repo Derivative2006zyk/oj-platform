@@ -50,16 +50,33 @@ def _get_docker_mount(workspace: Path) -> Tuple[str, str]:
         return mount_arg, inner_path
 
 
-# ===== Python =====
+# ===== 通用结果对象 =====
 
 class SandboxResult:
-    def __init__(self, status: str, stdout: str, stderr: str, exit_code: int, runtime_ms: int = 0):
+    def __init__(
+        self,
+        status: str,
+        stdout: str,
+        stderr: str,
+        exit_code: int,
+        runtime_ms: int = 0,
+        compile_error: Optional[str] = None,
+    ):
         self.status = status
         self.stdout = stdout
         self.stderr = stderr
         self.exit_code = exit_code
         self.runtime_ms = runtime_ms
+        # 编译失败时的编译器输出，status == "CE" 时非空
+        self.compile_error = compile_error
 
+
+# 兼容旧名
+JavaRunResult = SandboxResult
+CppSandboxResult = SandboxResult
+
+
+# ===== Python =====
 
 def run_python_in_sandbox(code: str, input_data: str = "", timeout_s: int = 5) -> SandboxResult:
     with sandbox_workspace() as workspace:
@@ -87,7 +104,7 @@ def run_python_in_sandbox(code: str, input_data: str = "", timeout_s: int = 5) -
                 timeout=timeout_s,
             )
             runtime_ms = int((time.perf_counter() - start_t) * 1000)
-            
+
             status = "OK" if proc.returncode == 0 else "RE"
             return SandboxResult(status, proc.stdout, proc.stderr, proc.returncode, runtime_ms)
         except subprocess.TimeoutExpired:
@@ -106,15 +123,6 @@ def check_python_syntax(code: str) -> Optional[str]:
 
 # ===== Java =====
 
-class JavaRunResult:
-    def __init__(self, status: str, stdout: str, stderr: str, exit_code: int, runtime_ms: int = 0):
-        self.status = status
-        self.stdout = stdout
-        self.stderr = stderr
-        self.exit_code = exit_code
-        self.runtime_ms = runtime_ms
-
-
 def compile_java(workspace_dir: Path, timeout_s: int = 20) -> Tuple[int, str]:
     mount_arg, inner_path = _get_docker_mount(workspace_dir)
 
@@ -132,7 +140,7 @@ def compile_java(workspace_dir: Path, timeout_s: int = 20) -> Tuple[int, str]:
         return -1, "Compile Timeout"
 
 
-def run_java_compiled(workspace_dir: Path, input_data: str = "", timeout_s: int = 5) -> JavaRunResult:
+def run_java_compiled(workspace_dir: Path, input_data: str = "", timeout_s: int = 5) -> SandboxResult:
     mount_arg, inner_path = _get_docker_mount(workspace_dir)
 
     java_opts = [
@@ -157,57 +165,102 @@ def run_java_compiled(workspace_dir: Path, input_data: str = "", timeout_s: int 
             cmd, input=input_data, text=True, capture_output=True, timeout=timeout_s
         )
         runtime_ms = int((time.perf_counter() - start_t) * 1000)
-        
-        return JavaRunResult(
-            "OK" if proc.returncode == 0 else "RE", 
-            proc.stdout, 
-            proc.stderr, 
+
+        return SandboxResult(
+            "OK" if proc.returncode == 0 else "RE",
+            proc.stdout,
+            proc.stderr,
             proc.returncode,
-            runtime_ms
+            runtime_ms,
         )
     except subprocess.TimeoutExpired:
-        return JavaRunResult("TLE", "", "", -1, timeout_s * 1000)
+        return SandboxResult("TLE", "", "", -1, timeout_s * 1000)
 
 
 # ===== C++ =====
 
-class CppSandboxResult:
-    def __init__(self, status: str, stdout: str, stderr: str, exit_code: int, runtime_ms: int = 0):
-        self.status = status
-        self.stdout = stdout
-        self.stderr = stderr
-        self.exit_code = exit_code
-        self.runtime_ms = runtime_ms
+CPP_COMPILE_TIMEOUT_S = 20
 
 
-def run_cpp_in_sandbox(code: str, input_data: str = "", timeout_s: int = 5) -> CppSandboxResult:
+def compile_cpp(workspace_dir: Path, timeout_s: int = CPP_COMPILE_TIMEOUT_S) -> Tuple[int, str]:
+    """单独编译 C++，返回 (returncode, stderr)。
+
+    与 compile_java 保持一致：编译必须是独立一步，
+    否则 g++ 失败时会被误判为运行时错误（KI-001）。
+    """
+    mount_arg, inner_path = _get_docker_mount(workspace_dir)
+
+    cmd = [
+        "docker", "run", "--rm",
+        "--read-only",
+        "-v", mount_arg,
+        "judge-cpp:latest",
+        "g++", "-O2", "-std=c++17",
+        "-o", f"{inner_path}/main",
+        f"{inner_path}/main.cpp",
+    ]
+    try:
+        proc = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout_s)
+        return proc.returncode, proc.stderr
+    except subprocess.TimeoutExpired:
+        return -1, "Compile Timeout"
+
+
+def run_cpp_compiled(workspace_dir: Path, input_data: str = "", timeout_s: int = 5) -> SandboxResult:
+    """运行已编译好的 C++ 可执行文件。"""
+    mount_arg, inner_path = _get_docker_mount(workspace_dir)
+
+    cmd = [
+        "docker", "run", "--rm", "-i",
+        "--read-only",
+        "--network", "none",
+        "--memory=256m", "--cpus=1", "--pids-limit=64",
+        "--security-opt", "no-new-privileges",
+        "-v", mount_arg,
+        "judge-cpp:latest",
+        f"{inner_path}/main",
+    ]
+
+    try:
+        start_t = time.perf_counter()
+        proc = subprocess.run(
+            cmd,
+            input=input_data,
+            text=True,
+            capture_output=True,
+            timeout=timeout_s,
+        )
+        runtime_ms = int((time.perf_counter() - start_t) * 1000)
+
+        return SandboxResult(
+            "OK" if proc.returncode == 0 else "RE",
+            proc.stdout,
+            proc.stderr,
+            proc.returncode,
+            runtime_ms,
+        )
+    except subprocess.TimeoutExpired:
+        return SandboxResult("TLE", "", "", -1, timeout_s * 1000)
+
+
+def run_cpp_in_sandbox(code: str, input_data: str = "", timeout_s: int = 5) -> SandboxResult:
+    """编译并运行 C++。
+
+    保留此函数以兼容旧调用方，内部已拆分为 compile + run 两步，
+    编译失败时返回 status="CE" 且 compile_error 非空。
+    """
     with sandbox_workspace() as workspace:
         (workspace / "main.cpp").write_text(code)
-        mount_arg, inner_path = _get_docker_mount(workspace)
 
-        cmd = [
-            "docker", "run", "--rm", "-i",
-            "--read-only",
-            "--network", "none",
-            "--memory=256m", "--cpus=1", "--pids-limit=64",
-            "--security-opt", "no-new-privileges",
-            "-v", mount_arg,
-            "judge-cpp:latest",
-            "sh", "-c", f"g++ -O2 -std=c++17 -o {inner_path}/main {inner_path}/main.cpp && {inner_path}/main",
-        ]
-
-        try:
-            start_t = time.perf_counter()
-            proc = subprocess.run(
-                cmd,
-                input=input_data,
-                text=True,
-                capture_output=True,
-                timeout=timeout_s,
+        code_rc, compile_stderr = compile_cpp(workspace)
+        if code_rc != 0:
+            return SandboxResult(
+                status="CE",
+                stdout="",
+                stderr=compile_stderr,
+                exit_code=code_rc,
+                runtime_ms=0,
+                compile_error=compile_stderr,
             )
-            runtime_ms = int((time.perf_counter() - start_t) * 1000)
-            
-            status = "OK" if proc.returncode == 0 else "RE"
-            return CppSandboxResult(status, proc.stdout, proc.stderr, proc.returncode, runtime_ms)
-        except subprocess.TimeoutExpired:
-            return CppSandboxResult("TLE", "", "", -1, timeout_s * 1000)
+
+        return run_cpp_compiled(workspace, input_data=input_data, timeout_s=timeout_s)

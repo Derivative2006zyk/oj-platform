@@ -38,7 +38,7 @@ def judge_cpp(
             "passed_cases": 0,
             "total_cases": total,
             "runtime_ms": 0,
-            "error_message": (first_result.compile_error or "")[:2000],
+            "error_message": (first_result.compile_error or first_result.stderr or "")[:2000],
         }
 
     passed = 0
@@ -60,49 +60,32 @@ def judge_cpp(
             return False
         if result.status == "RE":
             final_status = "RE"
-            first_error = (
-                f"Test case #{idx}: Runtime Error\n"
-                f"exit_code={result.exit_code}\n"
-                f"stderr:\n{result.stderr[:1000]}"
-            )
+            first_error = f"Test case #{idx}: Runtime Error (exit={result.exit_code})"
             return False
 
+        expected = _normalize_output(test_cases[idx - 1].get("expected_output") or "")
         actual = _normalize_output(result.stdout)
-        exp = _normalize_output(test_cases[idx - 1].get("expected_output") or "")
-        if actual == exp:
-            return True
-        final_status = "WA"
-        first_error = (
-            f"Test case #{idx}: Wrong Answer\n"
-            f"expected:\n{exp[:500]}\n"
-            f"actual:\n{actual[:500]}"
-        )
-        return False
+
+        if expected != actual:
+            final_status = "WA"
+            first_error = f"Test case #{idx}: Wrong Answer"
+            return False
+
+        return True
 
     if check_one(1, first_result):
         passed += 1
-    elif final_status in ("TLE", "MLE", "RE"):
-        return {
-            "status": final_status,
-            "passed_cases": passed,
-            "total_cases": total,
-            "runtime_ms": max_runtime,
-            "error_message": first_error,
-        }
-
-    for idx in range(2, total + 1):
-        tc = test_cases[idx - 1]
-        result = run_cpp_in_sandbox(
-            code, tc.get("input_data") or "", timeout_s=timeout_s
-        )
-
-        if check_one(idx, result):
-            passed += 1
-        elif final_status in ("TLE", "MLE", "RE"):
-            break
 
     if passed < total and final_status == "AC":
-        final_status = "WA"
+        for i in range(2, total + 1):
+            case = test_cases[i - 1]
+            result = run_cpp_in_sandbox(
+                code, case.get("input_data") or "", timeout_s=timeout_s
+            )
+            if check_one(i, result):
+                passed += 1
+            else:
+                break
 
     return {
         "status": final_status,
